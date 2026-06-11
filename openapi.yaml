@@ -1,0 +1,288 @@
+openapi: 3.1.0
+info:
+  title: webhook-server
+  version: 1.0.0
+  description: |
+    A webhook.site-style sink that captures any HTTP request and streams it
+    to a password-protected live dashboard.
+
+    ## How it works
+
+    - Any HTTP method on `/api/webhook` is accepted (GET, POST, PUT, PATCH,
+      DELETE, OPTIONS, HEAD).
+    - Any `Content-Type` is accepted.
+    - The body is captured up to 1 MB. If the body is valid JSON it is also
+      parsed and shown formatted in the dashboard.
+    - The request is broadcast to every connected dashboard SSE client.
+    - Nothing is stored server-side. The browser keeps the last 25 requests
+      in memory only and drops older ones as new ones arrive.
+
+    ## Security model
+
+    All endpoints — ingest, dashboard, and SSE stream — are unauthenticated.
+    This is intended for local development or use behind a trusted network /
+    reverse proxy. Sensitive headers (`authorization`, `cookie`, `x-api-key`,
+    `x-auth-token`, `proxy-authorization`, `x-webhook-signature`) are
+    redacted before broadcast.
+
+servers:
+  - url: http://localhost:3000
+    description: Local development (npm start)
+  - url: http://{host}:{port}
+    description: Self-hosted
+    variables:
+      host:
+        default: localhost
+      port:
+        default: '3000'
+
+tags:
+  - name: webhook
+  - name: dashboard
+  - name: health
+
+paths:
+  /api/webhook:
+    parameters:
+      - $ref: '#/components/parameters/AnyQueryString'
+    get: { $ref: '#/components/pathItems/AnyRequest' }
+    post: { $ref: '#/components/pathItems/AnyRequest' }
+    put: { $ref: '#/components/pathItems/AnyRequest' }
+    patch: { $ref: '#/components/pathItems/AnyRequest' }
+    delete: { $ref: '#/components/pathItems/AnyRequest' }
+    options: { $ref: '#/components/pathItems/AnyRequest' }
+    head: { $ref: '#/components/pathItems/AnyRequest' }
+
+  /api/healthz:
+    get:
+      tags: [health]
+      summary: Liveness probe
+      operationId: healthz
+      responses:
+        '200':
+          description: Reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+                required: [status]
+              example: { status: ok }
+
+  /api/stream:
+    get:
+      tags: [dashboard]
+      summary: Open the live event SSE stream
+      description: |
+        Long-lived Server-Sent Events stream. Emits one `data:` frame per
+        captured request. The first frame is `{"kind":"hello","time":...}`;
+        subsequent frames are `CapturedRequest` objects.
+      operationId: streamEvents
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                hello:
+                  summary: First frame after connect
+                  value: |
+                    : connected
+                    retry: 5000
+                    data: {"kind":"hello","time":1781180039668}
+                request:
+                  summary: A captured request
+                  value: |
+                    data: {"requestId":"abc","receivedAt":1781180039668,"method":"POST","path":"/api/webhook","headers":{"content-type":"application/json"},"bodyJson":{"hello":"world"},"bodyText":"{\"hello\":\"world\"}","bytes":17}
+
+    post:
+      tags: [dashboard]
+      summary: Internal broadcast push
+      description: |
+        The webhook function pushes captured requests here. No authentication
+        is required (the ingest endpoint is itself public). Documented for
+        completeness; you generally won't call this directly.
+      operationId: broadcast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturedRequest'
+      responses:
+        '200':
+          description: Broadcast OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+                  subscribers: { type: integer, minimum: 0 }
+                required: [status, subscribers]
+        '400':
+          description: Bad JSON
+
+  /:
+    get:
+      tags: [dashboard]
+      summary: Dashboard HTML page
+      operationId: dashboard
+      responses:
+        '200':
+          description: HTML page
+          content:
+            text/html:
+              schema: { type: string }
+
+components:
+  parameters:
+    AnyQueryString:
+      name: '*'
+      in: query
+      required: false
+      description: |
+        Any query-string parameters are captured and rendered in the
+        dashboard.
+      schema:
+        type: string
+      style: form
+      explode: true
+
+  responses:
+    Accepted:
+      description: |
+        Request captured and broadcast to any connected dashboard clients.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              status: { type: string, enum: [ok] }
+              requestId:
+                type: string
+                description: Server-assigned request identifier
+            required: [status, requestId]
+          example:
+            status: ok
+            requestId: 8214d37a-e84b-498b-b7a9-b732a2c3e458
+
+    PayloadTooLarge:
+      description: Body exceeds `MAX_BODY_BYTES` (default 1 MB)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Payload too large }
+
+    BadRequest:
+      description: Failed to read the request body
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Bad request }
+
+  pathItems:
+    AnyRequest:
+      tags: [webhook]
+      summary: Capture an HTTP request
+      description: |
+        Accepts any HTTP method, any content type, and any body. The
+        captured request is broadcast to connected dashboard clients in
+        near-real-time.
+      operationId: captureRequest
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              description: Any JSON value
+            example: { hello: world }
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: { type: string }
+          text/plain:
+            schema: { type: string }
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          $ref: '#/components/responses/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+      required: [error]
+
+    CapturedRequest:
+      type: object
+      description: |
+        The shape pushed to SSE subscribers and rendered in the dashboard.
+      properties:
+        requestId:
+          type: string
+          description: Server-assigned UUID
+          example: 8214d37a-e84b-498b-b7a9-b732a2c3e458
+        receivedAt:
+          type: integer
+          description: Unix epoch milliseconds
+          example: 1781180039668
+        method:
+          type: string
+          enum: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
+          example: POST
+        path:
+          type: string
+          example: /api/webhook
+        query:
+          type: object
+          additionalProperties: { type: string }
+          example: { source: stripe }
+        headers:
+          type: object
+          description: |
+            Captured request headers. Sensitive values
+            (`authorization`, `cookie`, `x-api-key`, `x-auth-token`,
+            `proxy-authorization`, `x-webhook-signature`) are replaced with
+            `[REDACTED]` before broadcast.
+          additionalProperties: { type: string }
+        bodyText:
+          type: string
+          description: Raw body as UTF-8 (may be empty)
+        bodyJson:
+          description: |
+            Parsed JSON body, or `null` if the body was empty or not valid
+            JSON.
+          oneOf:
+            - type: object
+            - type: array
+            - type: string
+            - type: number
+            - type: boolean
+            - type: 'null'
+        bytes:
+          type: integer
+          minimum: 0
+          description: Raw body size in bytes
+        remoteAddress:
+          type: [string, 'null']
+          description: First entry of `X-Forwarded-For` or the socket peer
+      required:
+        - requestId
+        - receivedAt
+        - method
+        - path
+        - headers
+        - bodyText
+        - bytes
