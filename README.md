@@ -10,6 +10,32 @@ One Node file. No external services. Zero npm dependencies.
 - Browser holds the last 25 requests in memory; nothing stored server-side
 - Sensitive headers redacted before display
 
+## Free hosted instance
+
+A public instance is available for free at
+**<https://webhook-server-blue.vercel.app/>** — use it to test webhooks
+without any limits, signups, rate caps, or hidden gotchas. Point any
+provider (Stripe, GitHub, Shopify, your own service, …) at
+`https://webhook-server-blue.vercel.app/api/webhook` and watch requests
+land on the dashboard in real time.
+
+> Heads up: the hosted instance is public and unauthenticated. Don't send
+> production secrets or PII through it — spin up your own copy (see below)
+> for anything sensitive.
+
+## Contributing
+
+Contributions are welcome via the standard GitHub flow:
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b my-change`)
+3. Commit your changes with a clear message
+4. Push to your fork and open a pull request against `main`
+5. Respond to review feedback; once approved it gets merged
+
+Bug reports and feature requests are equally welcome — open a GitHub
+issue with steps to reproduce or a short description of the use case.
+
 ## Project layout
 
 ```
